@@ -1,6 +1,6 @@
 --- a/crates/honk-core/src/ebpf/real/attach.rs
 +++ b/crates/honk-core/src/ebpf/real/attach.rs
-@@ -408,7 +408,11 @@
+@@ -408,6 +408,12 @@
              .map_err(|e| anyhow::anyhow!("interface name '{}': {}", iface, e))?;
          let id = p
 -            .attach(name.as_c_str(), dir)
