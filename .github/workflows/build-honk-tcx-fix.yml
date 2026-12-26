@@ -58,8 +58,9 @@ jobs:
           echo '10f62ba9ab7e544d538370552660efcb4f1a19153d5752bbf0f6b51f3bada450  /tmp/bpf-linker.tar.zst' | sha256sum -c -
           sudo tar --zstd -xf /tmp/bpf-linker.tar.zst -C /usr/local/bin
           cargo install --locked cargo-zigbuild
-          rustup target add aarch64-unknown-linux-musl
-          rustup toolchain install nightly --profile minimal --component rust-src,llvm-tools
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup target add aarch64-unknown-linux-musl --toolchain 1.100.0
+          rustup toolchain install nightly-2026-10-20 --profile minimal --component rust-src,llvm-tools
           bpf-linker --version
           zig version
 
@@ -68,12 +69,12 @@ jobs:
         run: |
           (
             cd crates/honk-ebpf
-            cargo +nightly build --release -Zbuild-std=core --target bpfel-unknown-none
+            cargo +nightly-2026-10-20 build --release -Zbuild-std=core --target bpfel-unknown-none
           )
           test -s crates/honk-ebpf/target/bpfel-unknown-none/release/honk-ebpf
           export BINDGEN_EXTRA_CLANG_ARGS="$(zig cc -target aarch64-linux-musl -E -x c /dev/null -v 2>&1 | tr ' ' '\n' | awk '/^-triple$/ { getline; printf "--target=%s ", $0 } /^-isystem$/ { getline; printf "-isystem %s ", $0 } /^-D$/ { getline; if ($0 != "_DEBUG") printf "-D%s ", $0 }')"
           unset CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER GITHUB_REF
-          cargo zigbuild --release --locked -p honk-core --no-default-features \
+          cargo +1.100.0 zigbuild --release --locked -p honk-core --no-default-features \
             --features ebpf,rprx,clash-api,native-api,jemalloc --target aarch64-unknown-linux-musl
           install -m 0755 target/aarch64-unknown-linux-musl/release/honk-core \
             "$GITHUB_WORKSPACE/package/network/services/honk/files/honk-core.bin"
