@@ -59,7 +59,7 @@ jobs:
           sudo tar --zstd -xf /tmp/bpf-linker.tar.zst -C /usr/local/bin
           cargo install --locked cargo-zigbuild
           rustup target add aarch64-unknown-linux-musl
-          rustup toolchain install nightly --profile minimal --component rust-src llvm-tools
+          rustup toolchain install nightly --profile minimal --component rust-src,llvm-tools
           bpf-linker --version
           zig version
 
@@ -144,7 +144,7 @@ jobs:
           set -euo pipefail
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern SHA256SUMS.txt --dir release-assets
-          grep -vE '[[:space:]]honk-0\.1\.0_beta8-r2\.apk$' release-assets/SHA256SUMS.txt > release-assets/SHA256SUMS.txt.tmp || true
+          grep -vE '[[:space:]]honk-0\\.1\\.0_beta8-r2\\.apk$' release-assets/SHA256SUMS.txt > release-assets/SHA256SUMS.txt.tmp || true
           mv release-assets/SHA256SUMS.txt.tmp release-assets/SHA256SUMS.txt
           (cd release-assets && sha256sum honk-0.1.0_beta8-r2.apk >> SHA256SUMS.txt)
           gh release upload "$RELEASE_TAG" \
