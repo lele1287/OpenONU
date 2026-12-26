@@ -79,7 +79,9 @@ jobs:
         run: |
           FXS_UI="luci-app-rtl9617c-fxs luci-i18n-rtl9617c-fxs-zh-cn"
           FTTR_UI="openwrt-fttr luci-app-fttr luci-i18n-fttr-zh-cn"
-          CU_UI="${FXS_UI} luci-app-homeproxy luci-theme-vantage luci-app-vantage"
+          # Keep optional HomeProxy/Vantage apps as standalone APKs, not in the
+          # CU rootfs, so its FIT image remains within the RTL9617C U-Boot window.
+          CU_UI="${FXS_UI}"
 
           {
             echo "CONFIG_TARGET_rtl9617c=y"
@@ -88,7 +90,7 @@ jobs:
             echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
             echo "CONFIG_TARGET_ROOTFS_INITRAMFS=y"
             echo "CONFIG_TARGET_ROOTFS_SQUASHFS=y"
-            # Build these as APK packages; CU profile selects them into its image.
+            # Build these as standalone APK packages; they are optional on-device.
             echo "CONFIG_PACKAGE_kmod-inet-diag=m"
             echo "CONFIG_PACKAGE_sing-box=m"
             echo "CONFIG_PACKAGE_luci-app-homeproxy=m"
@@ -335,7 +337,7 @@ jobs:
             - Per-channel indirect register serialization locks (`2a59bb4941`, `ni_ind.c`), preventing concurrent indirect register corruption across NI/FE/L2/L3/PON/QoS paths.
             - Universal USB storage auto-mount (`fstab` `anon_mount=1` / `auto_mount=1` / `auto_swap=1`).
           - **Retained Boot & Hardware Fixes**: `pinctrl-taurus` built-in, OEM `ca-ne` quad GPHY `revB` MCU voltage & SRAM `vpatch`, Winbond `W25N04KVZEIR` 512 MiB NAND fix, WDS `AP_VLAN` flowtable fallback, TYFCA1 700 MHz default OPP, `nf_conntrack_max=65536`, 4-chart live LuCI telemetry dashboard, and OpenONU theme fixes.
-          - **HomeProxy + Vantage (PT1570-H10-CU profile only)**: Adds `luci-app-homeproxy`, `sing-box`, and the matching `kmod-inet-diag`; also adds `luci-theme-vantage` and `luci-app-vantage`. The other nine device profiles are unchanged. The CI retains the strict `<48 MiB` FIT and `<16 MiB` kernel size gates.
+          - **Optional packages**: HomeProxy (`luci-app-homeproxy`, `sing-box`, `kmod-inet-diag`) and Vantage (`luci-theme-vantage`, `luci-app-vantage`) are available as standalone APKs and are not preinstalled in the PT1570-H10-CU image to keep the FIT below the RTL9617C U-Boot size limit.
           - **Format**: FIT `.itb` (`-squashfs-sysupgrade.itb` and `-initramfs-recovery.itb`) + optional standalone APKs for Honk, Tailscale, HomeProxy, sing-box, inet-diag and Vantage.
 
           ### Supported RTL9617C Devices (10 Profiles)
