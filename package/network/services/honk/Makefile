@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=honk
 PKG_VERSION:=0.1.0_beta8
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 HONK_TAG:=v0.1.0-beta.8
 PKG_SOURCE:=honk-core-$(HONK_TAG)-aarch64-unknown-linux-musl-full.tar.gz
@@ -66,8 +66,13 @@ endef
 define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)
 	mkdir -p $(PKG_BUILD_DIR)
-	$(HOST_TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) --strip-components=1 -C $(PKG_BUILD_DIR)
-	test -x $(PKG_BUILD_DIR)/honk-core
+	if [ -x "$(CURDIR)/files/honk-core.bin" ]; then \
+		cp "$(CURDIR)/files/honk-core.bin" "$(PKG_BUILD_DIR)/honk-core"; \
+		cp "$(CURDIR)/files/LICENSE" "$(PKG_BUILD_DIR)/LICENSE"; \
+	else \
+		$(HOST_TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) --strip-components=1 -C $(PKG_BUILD_DIR); \
+		test -x $(PKG_BUILD_DIR)/honk-core; \
+	fi
 endef
 
 define Build/Compile

@@ -1,0 +1,152 @@
+name: Build patched Honk APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Firmware release tag receiving the standalone Honk APK
+        required: true
+        default: rtl9617c-v20261226-r3
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build honk-0.1.0_beta8 for RTL9617C
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/share/powershell
+          df -h
+
+      - name: Checkout OpenONU
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang llvm lld dwarves flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev libelf-dev libdw-dev libzstd-dev zlib1g-dev \
+            python3-dev python3-setuptools python3-pyelftools swig rsync unzip \
+            wget curl file time xsltproc zstd xz-utils cmake ninja-build pkg-config \
+            cpio bc kmod libgnutls28-dev uuid-dev libbpf-dev libclang-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: latest
+
+      - name: Checkout and patch Honk v0.1.0-beta.8
+        run: |
+          git clone --depth 1 --branch v0.1.0-beta.8 https://github.com/daeuniverse/honk.git /tmp/honk-src
+          test "$(git -C /tmp/honk-src rev-parse HEAD)" = a0d602b353ab565babcc724d18dbaa9d49783c53
+          git -C /tmp/honk-src apply "$GITHUB_WORKSPACE/patches/honk/0001-use-explicit-tcx-attach.patch"
+          git -C /tmp/honk-src diff --check
+
+      - name: Install eBPF build tools
+        run: |
+          curl -fsSL --retry 3 -o /tmp/bpf-linker.tar.zst \
+            https://github.com/aya-rs/bpf-linker/releases/download/v0.11.0/bpf-linker-x86_64-unknown-linux-musl.tar.zst
+          echo '10f62ba9ab7e544d538370552660efcb4f1a19153d5752bbf0f6b51f3bada450  /tmp/bpf-linker.tar.zst' | sha256sum -c -
+          sudo tar --zstd -xf /tmp/bpf-linker.tar.zst -C /usr/local/bin
+          cargo install --locked cargo-zigbuild
+          rustup target add aarch64-unknown-linux-musl
+          rustup toolchain install nightly --profile minimal --component rust-src llvm-tools
+          bpf-linker --version
+          zig version
+
+      - name: Compile patched Honk core
+        working-directory: /tmp/honk-src
+        run: |
+          (
+            cd crates/honk-ebpf
+            cargo +nightly build --release -Zbuild-std=core --target bpfel-unknown-none
+          )
+          test -s crates/honk-ebpf/target/bpfel-unknown-none/release/honk-ebpf
+          export BINDGEN_EXTRA_CLANG_ARGS="$(zig cc -target aarch64-linux-musl -E -x c /dev/null -v 2>&1 | tr ' ' '\n' | awk '/^-triple$/ { getline; printf "--target=%s ", $0 } /^-isystem$/ { getline; printf "-isystem %s ", $0 } /^-D$/ { getline; if ($0 != "_DEBUG") printf "-D%s ", $0 }')"
+          unset CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER GITHUB_REF
+          cargo zigbuild --release --locked -p honk-core --no-default-features \
+            --features ebpf,rprx,clash-api,native-api,jemalloc --target aarch64-unknown-linux-musl
+          install -m 0755 target/aarch64-unknown-linux-musl/release/honk-core \
+            "$GITHUB_WORKSPACE/package/network/services/honk/files/honk-core.bin"
+          install -m 0644 LICENSE "$GITHUB_WORKSPACE/package/network/services/honk/files/LICENSE"
+          file "$GITHUB_WORKSPACE/package/network/services/honk/files/honk-core.bin"
+          file "$GITHUB_WORKSPACE/package/network/services/honk/files/honk-core.bin" | grep -q 'statically linked'
+
+      - name: Prepare OpenWrt feeds
+        run: |
+          ./scripts/feeds update -a
+          python3 scripts/patch-feeds.py --strict
+          ./scripts/feeds update -i
+          ./scripts/feeds install -a
+          if [ -f feeds/packages/lang/rust/Makefile ]; then
+            sed -i 's/download-ci-llvm=true/download-ci-llvm=if-unchanged/g' feeds/packages/lang/rust/Makefile
+          fi
+
+      - name: Configure RTL9617C package target
+        run: |
+          {
+            echo 'CONFIG_TARGET_rtl9617c=y'
+            echo 'CONFIG_TARGET_rtl9617c_generic=y'
+            echo 'CONFIG_TARGET_ROOTFS_SQUASHFS=y'
+            cat configs/rtl9617c.config
+          } > .config
+          make defconfig
+          grep -q '^CONFIG_PACKAGE_honk=m$' .config
+          grep -q '^CONFIG_LINUX_7_4=y$' .config
+
+      - name: Build only the Honk APK
+        run: |
+          sed -i -e '/^PKG_SOURCE:=/d' -e '/^PKG_SOURCE_URL:=/d' -e '/^PKG_HASH:=/d' \
+            package/network/services/honk/Makefile
+          make package/network/services/honk/compile -j"$(nproc)" V=s
+          apk=$(find bin/packages -type f -name 'honk-0.1.0_beta8-r2.apk' -print -quit)
+          test -n "$apk"
+          cp "$apk" honk-0.1.0_beta8-r2.apk
+          sha256sum honk-0.1.0_beta8-r2.apk
+          ls -lh honk-0.1.0_beta8-r2.apk
+
+      - name: Upload Honk APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: honk-tcx-patched
+          path: honk-0.1.0_beta8-r2.apk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Publish Honk APK to firmware release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download Honk APK artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: honk-tcx-patched
+          path: release-assets
+
+      - name: Add APK and update checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS.txt --dir release-assets
+          grep -vE '[[:space:]]honk-0\.1\.0_beta8-r2\.apk$' release-assets/SHA256SUMS.txt > release-assets/SHA256SUMS.txt.tmp || true
+          mv release-assets/SHA256SUMS.txt.tmp release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum honk-0.1.0_beta8-r2.apk >> SHA256SUMS.txt)
+          gh release upload "$RELEASE_TAG" \
+            release-assets/honk-0.1.0_beta8-r2.apk release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
