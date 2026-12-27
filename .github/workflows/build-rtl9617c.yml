@@ -32,12 +32,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Add HomeProxy and Vantage LuCI packages
+      - name: Add Vantage LuCI packages
         run: |
           set -eux
-          # HomeProxy is a standalone LuCI package repository.
-          git clone --depth 1 https://github.com/immortalwrt/homeproxy.git package/luci-app-homeproxy
-
           # Vantage repository contains separate theme and dashboard packages.
           git clone --depth 1 https://github.com/anothaDev/luci-theme-vantage.git /tmp/luci-theme-vantage
           cp -a /tmp/luci-theme-vantage/luci-theme-vantage package/
@@ -46,8 +43,8 @@ jobs:
           test -f package/luci-app-homeproxy/Makefile
           test -f package/luci-theme-vantage/Makefile
           test -f package/luci-app-vantage/Makefile
+          test -f package/luci-app-homeproxy/Makefile
           echo "HomeProxy and Vantage package sources are ready."
-          git -C package/luci-app-homeproxy rev-parse HEAD
           git -C /tmp/luci-theme-vantage rev-parse HEAD
 
       - name: Install build dependencies (OpenWrt + Clang/LLVM/LLD + BTF + Rust musl)
