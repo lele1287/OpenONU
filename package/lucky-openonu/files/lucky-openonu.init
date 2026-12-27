@@ -17,7 +17,9 @@ start_service() {
     "Enable": true,
     "HttpClientSecureVerify": true,
     "FirstCheckDelay": 20,
-    "Intervals": 300
+    "Intervals": 300,
+    "TelecomGuard": true,
+    "TelecomPrefixes": ["1."]
   },
   "DDNSTaskList": []
 }
@@ -30,5 +32,6 @@ JSON
     procd_set_param respawn 3600 5 5
     procd_set_param stdout 1
     procd_set_param stderr 1
+    procd_set_param pidfile /var/run/lucky-openonu.pid
     procd_close_instance
 }

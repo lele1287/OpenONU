@@ -258,6 +258,14 @@ return view.extend({
 				times.textContent = (st.last_sync ? '上次同步 ' + st.last_sync : '尚未同步') + (st.next_check ? ', 下次检查 ' + st.next_check : '');
 				statusBox.appendChild(s);
 				statusBox.appendChild(times);
+				const history = (st.ip_history || []);
+				if (history.length) {
+					const latest = history[history.length - 1];
+					const update = document.createElement('div');
+					update.className = 'ld-muted';
+					update.textContent = '上次更新 IP ' + (latest.ip || '—') + ' · ' + (latest.time || '时间未知');
+					statusBox.appendChild(update);
+				}
 				if (st.status_msg) {
 					const msg = document.createElement('div');
 					msg.className = 'ld-muted';

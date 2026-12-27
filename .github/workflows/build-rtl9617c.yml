@@ -164,6 +164,8 @@ jobs:
           assert_cfg 'CONFIG_PACKAGE_kmod-rtl9617c-dpi=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-rtl9617c-client-stats=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-rtl9617c-fxs=m'
+          assert_cfg 'CONFIG_PACKAGE_lucky-openonu=m'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-lucky-openonu=m'
           assert_cfg 'CONFIG_PACKAGE_openwrt-fttr=m'
           assert_cfg 'CONFIG_PACKAGE_luci-app-fttr=m'
           assert_cfg 'CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1=y'
@@ -209,7 +211,9 @@ jobs:
             -name 'sing-box-*.apk' -o \
             -name 'luci-app-homeproxy-*.apk' -o \
             -name 'luci-theme-vantage-*.apk' -o \
-            -name 'luci-app-vantage-*.apk' \
+             -name 'luci-app-vantage-*.apk' -o \
+             -name 'lucky-openonu-*.apk' -o \
+             -name 'luci-app-lucky-openonu-*.apk' \
           \) -exec cp -v {} release_out/ \;
           ls -lh release_out/
           COUNT=$(ls -1 release_out/*-sysupgrade.itb 2>/dev/null | wc -l)
@@ -225,6 +229,8 @@ jobs:
           test -n "$(ls -A release_out/luci-app-homeproxy-*.apk 2>/dev/null)"
           test -n "$(ls -A release_out/luci-theme-vantage-*.apk 2>/dev/null)"
           test -n "$(ls -A release_out/luci-app-vantage-*.apk 2>/dev/null)"
+          test -n "$(ls -A release_out/lucky-openonu-*.apk 2>/dev/null)"
+          test -n "$(ls -A release_out/luci-app-lucky-openonu-*.apk 2>/dev/null)"
 
           # Hard gate: every .itb must fit below the 48 MiB rtl9617c-uboot
           # unzip_src (0x05000000) -> KERNEL_LOADADDR (0x08000000) window,

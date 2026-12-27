@@ -160,7 +160,12 @@ function normalize_task(t, oldkey) {
 	if (t.HttpClientTimeout > 60)
 		t.HttpClientTimeout = 60;
 
-	t.TTL = t.TTL ? sprintf('%s', t.TTL) : '600';
+	t.TTL = clean_string(t.TTL ? sprintf('%s', t.TTL) : '600', 16);
+	let ttl = int(t.TTL);
+	if (ttl < 60)
+		t.TTL = '600';
+	else if (ttl > 86400)
+		t.TTL = '86400';
 
 	return { task: t };
 }
