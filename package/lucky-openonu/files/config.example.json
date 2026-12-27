@@ -1,0 +1,27 @@
+{
+  "DDNSConfigure": {
+    "Enable": true,
+    "HttpClientSecureVerify": true,
+    "FirstCheckDelay": 20,
+    "Intervals": 300
+  },
+  "DDNSTaskList": [
+    {
+      "TaskName": "example-ipv4",
+      "TaskKey": "replace-with-a-unique-key",
+      "TaskType": "IPv4",
+      "Enable": false,
+      "GetType": "url",
+      "URL": ["https://ip.3322.net"],
+      "Domains": ["www.example.com"],
+      "DNS": {
+        "Name": "alidns",
+        "ID": "YOUR_ACCESS_KEY_ID",
+        "Secret": "YOUR_ACCESS_KEY_SECRET",
+        "ForceInterval": 3600
+      },
+      "TTL": "600",
+      "HttpClientTimeout": 10
+    }
+  ]
+}

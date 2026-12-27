@@ -1,0 +1,21 @@
+{
+	"luci-app-lucky-openonu": {
+		"description": "Grant access to Lucky DDNS configuration page",
+		"read": {
+			"ubus": {
+				"luci.lucky": [ "api" ]
+			},
+			"file": {
+				"/etc/lucky-openonu/config.json": [ "read" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.lucky": [ "api" ]
+			},
+			"file": {
+				"/etc/lucky-openonu/config.json": [ "write" ]
+			}
+		}
+	}
+}

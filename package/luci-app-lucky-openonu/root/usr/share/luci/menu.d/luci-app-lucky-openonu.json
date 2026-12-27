@@ -1,0 +1,13 @@
+{
+	"admin/services/lucky-openonu": {
+		"title": "Lucky DDNS",
+		"order": 62,
+		"action": {
+			"type": "view",
+			"path": "lucky-openonu/index"
+		},
+		"depends": {
+			"acl": [ "luci-app-lucky-openonu" ]
+		}
+	}
+}
