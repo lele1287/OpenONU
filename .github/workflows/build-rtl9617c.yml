@@ -36,7 +36,11 @@ jobs:
         run: |
           set -eux
           # HomeProxy is a standalone LuCI package repository.
-          git clone --depth 1 https://github.com/immortalwrt/homeproxy.git package/luci-app-homeproxy
+          if [ ! -f package/luci-app-homeproxy/Makefile ]; then
+            git clone --depth 1 https://github.com/immortalwrt/homeproxy.git package/luci-app-homeproxy
+          else
+            echo "Using the HomeProxy package source already present in this repository."
+          fi
 
           # Vantage repository contains separate theme and dashboard packages.
           git clone --depth 1 https://github.com/anothaDev/luci-theme-vantage.git /tmp/luci-theme-vantage
@@ -47,7 +51,9 @@ jobs:
           test -f package/luci-theme-vantage/Makefile
           test -f package/luci-app-vantage/Makefile
           echo "HomeProxy and Vantage package sources are ready."
-          git -C package/luci-app-homeproxy rev-parse HEAD
+          if git -C package/luci-app-homeproxy rev-parse --git-dir >/dev/null 2>&1; then
+            git -C package/luci-app-homeproxy rev-parse HEAD
+          fi
           git -C /tmp/luci-theme-vantage rev-parse HEAD
 
       - name: Install build dependencies (OpenWrt + Clang/LLVM/LLD + BTF + Rust musl)
