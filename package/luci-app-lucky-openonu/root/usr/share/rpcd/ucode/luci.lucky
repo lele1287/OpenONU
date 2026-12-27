@@ -1,6 +1,6 @@
 // rpcd ucode backend for the Lucky DDNS LuCI page (OpenONU).
-// Reads and writes /etc/lucky-openonu/config.json with 0600 permissions,
-// exposes runtime state, network interfaces, immediate sync and log viewing.
+// 统一数据流：LuCI 页面 → rpcd/ucode 接口 → /etc/lucky-openonu/config.json → lucky-openonu 后台。
+// 所有读写均通过统一配置文件完成；保存后调用 Go 权威校验并触发 SIGHUP 热重载。
 
 'use strict';
 
@@ -16,6 +16,58 @@ const CMD_FILE = '/tmp/lucky-openonu-cmd.txt';
 const PREVIEW_FILE = '/tmp/lucky-openonu-preview.json';
 const TELECOM_FILE = '/tmp/lucky-openonu-telecom.txt';
 const TELECOM_PREVIEW_FILE = '/tmp/lucky-openonu-telecom-preview.json';
+const VALIDATE_FILE = '/tmp/lucky-openonu-validate.json';
+
+const DEFAULT_SOURCES = [
+	'stun://stun.miwifi.com',
+	'stun://stun.chat.bilibili.com',
+	'https://ddns.oray.com/checkip',
+	'http://v4.66666.host:66/ip',
+	'https://myip.ipip.net',
+	'http://v4.666666.host:66/ip',
+	'https://ip.3322.net',
+	'https://4.ipw.cn',
+	'https://v4.yinghualuo.cn/bejson'
+];
+
+function normalize_prefixes(raw) {
+	let list = [];
+	if (type(raw) == 'array')
+		list = raw;
+	else if (type(raw) == 'string')
+		list = split(raw, /[,\s]+/);
+	let out = [];
+	for (let i = 0; i < length(list); i++) {
+		let p = trim(sprintf('%s', list[i]));
+		if (!match(p, /^\d{1,3}(\.\d{1,3})*\.?$/))
+			continue;
+		let parts = split(p, /\./);
+		let segs = [];
+		let bad = false;
+		for (let j = 0; j < length(parts); j++) {
+			if (parts[j] == '')
+				continue;
+			let n = int(parts[j]);
+			if (n < 0 || n > 255) {
+				bad = true;
+				break;
+			}
+			push(segs, sprintf('%d', n));
+			if (length(segs) >= 2)
+				break;
+		}
+		if (!bad && length(segs)) {
+			let prefix = '';
+			for (let j = 0; j < length(segs); j++) {
+				if (j > 0)
+					prefix += '.';
+				prefix += segs[j];
+			}
+			push(out, prefix);
+		}
+	}
+	return length(out) ? out : [ '1' ];
+}
 
 function default_config() {
 	return {
@@ -25,7 +77,8 @@ function default_config() {
 			FirstCheckDelay: 20,
 			Intervals: 300,
 			TelecomGuard: true,
-			TelecomPrefixes: [ '1.' ]
+			TelecomPrefixes: [ '1' ],
+			TelecomSources: DEFAULT_SOURCES
 		},
 		DDNSTaskList: []
 	};
@@ -53,8 +106,9 @@ function read_config() {
 		cfg.DDNSConfigure = default_config().DDNSConfigure;
 	if (type(cfg.DDNSConfigure.TelecomGuard) != 'boolean')
 		cfg.DDNSConfigure.TelecomGuard = true;
-	if (!cfg.DDNSConfigure.TelecomPrefixes || type(cfg.DDNSConfigure.TelecomPrefixes) != 'array')
-		cfg.DDNSConfigure.TelecomPrefixes = [ '1.' ];
+	cfg.DDNSConfigure.TelecomPrefixes = normalize_prefixes(cfg.DDNSConfigure.TelecomPrefixes);
+	if (!cfg.DDNSConfigure.TelecomSources || type(cfg.DDNSConfigure.TelecomSources) != 'array' || !length(cfg.DDNSConfigure.TelecomSources))
+		cfg.DDNSConfigure.TelecomSources = DEFAULT_SOURCES;
 	if (!cfg.DDNSTaskList || type(cfg.DDNSTaskList) != 'array')
 		cfg.DDNSTaskList = [];
 
@@ -109,11 +163,20 @@ function normalize_task(t, oldkey) {
 	if (length(t.Domains) == 0)
 		return { error: '至少填写一个域名记录' };
 
+	let seenDomains = {};
+	let cleanDomains = [];
 	for (let i = 0; i < length(t.Domains); i++) {
-		t.Domains[i] = clean_string(t.Domains[i], 253);
-		if (!t.Domains[i] || t.Domains[i] == '')
+		let d = clean_string(t.Domains[i], 253);
+		if (!d || d == '')
 			return { error: '域名记录不能为空' };
+		if (!match(d, /^[A-Za-z0-9_*.@:-]+(\.[A-Za-z0-9_*.@:-]+)+$/))
+			return { error: '域名格式无效：' + d };
+		if (!seenDomains[d]) {
+			seenDomains[d] = true;
+			push(cleanDomains, d);
+		}
 	}
+	t.Domains = cleanDomains;
 
 	if (t.GetType == 'cmd' && (!t.Cmd || t.Cmd == ''))
 		t.Cmd = (t.TaskType == 'IPv6') ? 'curl https://v6.ident.me' : 'curl https://ip.3322.net';
@@ -161,11 +224,49 @@ function normalize_task(t, oldkey) {
 		t.HttpClientTimeout = 60;
 
 	t.TTL = t.TTL ? sprintf('%s', t.TTL) : '600';
+	if (t.TTL != '1' && !match(t.TTL, /^\d{1,5}$/))
+		return { error: 'TTL 需为 1（自动）或 60~86400 的秒数' };
 
 	return { task: t };
 }
 
+// 权威校验：调用后台 Go 程序的 -validate-config，保证 LuCI 与后台使用同一套规则。
+function validate_config(cfg) {
+	unlink(VALIDATE_FILE);
+	if (!writefile(VALIDATE_FILE, sprintf('%J', cfg) + "\n"))
+		return { ok: false, errors: [ '写入临时校验文件失败' ] };
+	chmod(VALIDATE_FILE, 384);
+	let rc = system(BIN + ' -validate-config ' + VALIDATE_FILE + ' > ' + VALIDATE_FILE + '.out 2>/dev/null');
+	let res = read_json_file(VALIDATE_FILE + '.out');
+	unlink(VALIDATE_FILE);
+	unlink(VALIDATE_FILE + '.out');
+	if (!res)
+		return { ok: false, errors: [ '配置校验器无响应' ] };
+	if (rc != 0 || res.ok !== true)
+		return { ok: false, errors: (type(res.errors) == 'array' && length(res.errors)) ? res.errors : [ '配置校验未通过' ] };
+	return { ok: true, errors: [] };
+}
+
+function reload_service() {
+	// 优先走 SIGHUP 热重载：无需重启进程，配置即时生效且保留运行状态
+	if (system(INIT + ' reload >/dev/null 2>&1') == 0)
+		return null;
+	if (system(INIT + ' restart >/dev/null 2>&1') == 0)
+		return null;
+	return '配置已保存，但重载服务失败，请手动重启服务';
+}
+
 function save_config(cfg) {
+	let check = validate_config(cfg);
+	if (!check.ok) {
+		let msg = '配置校验未通过：';
+		for (let i = 0; i < length(check.errors); i++) {
+			if (i > 0)
+				msg += '；';
+			msg += check.errors[i];
+		}
+		return msg;
+	}
 	mkdir('/etc/lucky-openonu');
 	let tmp = CONF + '.tmp';
 	if (!writefile(tmp, sprintf('%J', cfg) + "\n"))
@@ -175,8 +276,7 @@ function save_config(cfg) {
 		unlink(tmp);
 		return '替换配置文件失败';
 	}
-	system(INIT + ' restart >/dev/null 2>&1 &');
-	return null;
+	return reload_service();
 }
 
 function get_interfaces() {
@@ -218,19 +318,47 @@ function apply_guard(cfg, data) {
 	else if (type(cfg.DDNSConfigure.TelecomGuard) != 'boolean')
 		cfg.DDNSConfigure.TelecomGuard = true;
 
-	if (type(data.guardPrefixes) == 'string') {
-		let raw = clean_string(data.guardPrefixes, 256);
-		let parts = raw ? split(raw, /[,\s]+/) : [];
-		let prefixes = [];
-		for (let p in parts) {
-			p = trim(p);
-			if (match(p, /^\d{1,3}(\.\d{1,3})*\.?$/))
-				push(prefixes, p);
-		}
-		cfg.DDNSConfigure.TelecomPrefixes = length(prefixes) ? prefixes : [ '1.' ];
+	if (type(data.guardPrefixes) == 'string')
+		cfg.DDNSConfigure.TelecomPrefixes = normalize_prefixes(data.guardPrefixes);
+	else
+		cfg.DDNSConfigure.TelecomPrefixes = normalize_prefixes(cfg.DDNSConfigure.TelecomPrefixes);
+}
+
+function same_source_set(a, b) {
+	if (!a || !b || !length(a) || !length(b))
+		return false;
+	let seen = {};
+	for (let i = 0; i < length(a); i++)
+		seen[sprintf('%s', a[i])] = true;
+	for (let i = 0; i < length(b); i++) {
+		if (!seen[sprintf('%s', b[i])])
+			return false;
 	}
-	else if (!cfg.DDNSConfigure.TelecomPrefixes || type(cfg.DDNSConfigure.TelecomPrefixes) != 'array')
-		cfg.DDNSConfigure.TelecomPrefixes = [ '1.' ];
+	return true;
+}
+
+function parse_sources(raw) {
+	let lines = split(raw || '', /\r?\n/);
+	let out = [];
+	for (let i = 0; i < length(lines); i++) {
+		let s = trim(lines[i]);
+		if (!s)
+			continue;
+		if (length(s) > 512)
+			return null;
+		if (!match(s, /^(stun:\/\/|https?:\/\/)/))
+			return null;
+		let dup = false;
+		for (let j = 0; j < length(out); j++) {
+			if (out[j] == s) {
+				dup = true;
+				break;
+			}
+		}
+		if (!dup)
+			push(out, s);
+	}
+	return length(out) ? out : null;
 }
 
 const methods = {
@@ -296,7 +424,13 @@ const methods = {
 				unlink(TELECOM_PREVIEW_FILE);
 				writefile(TELECOM_FILE, sources);
 				chmod(TELECOM_FILE, 384);
-				system(BIN + ' -preview-telecom ' + TELECOM_FILE + ' > ' + TELECOM_PREVIEW_FILE + ' 2>/dev/null');
+				let prefixArg = '';
+				if (type(data.prefixes) == 'string' && trim(data.prefixes) != '') {
+					let p = trim(clean_string(data.prefixes, 256) || '');
+					if (match(p, /^[0-9.,\s;]+$/))
+						prefixArg = " -guard-prefixes '" + p + "'";
+				}
+				system(BIN + ' -preview-telecom ' + TELECOM_FILE + prefixArg + ' > ' + TELECOM_PREVIEW_FILE + ' 2>/dev/null');
 				unlink(TELECOM_FILE);
 				let res = read_json_file(TELECOM_PREVIEW_FILE);
 				unlink(TELECOM_PREVIEW_FILE);
@@ -322,10 +456,70 @@ const methods = {
 				let key = clean_string(data.key || '', 64);
 				if (key && !match(key, /^[A-Za-z0-9_-]+$/))
 					return { ok: false, error: '任务标识无效' };
-				// Go 程序自身同时写 stderr 和日志文件，这里屏蔽 stderr 以免重复记录
-				let cmd = BIN + ' -c ' + CONF + (key ? ' -sync ' + key : ' -once') + ' >> ' + LOG + ' 2>/dev/null &';
+				// Go 程序自身同时写 logread 与 /var/log/lucky-openonu.log，标准输出需丢弃避免日志重复
+				let cmd = BIN + ' -c ' + CONF + (key ? ' -sync ' + key : ' -once') + ' >/dev/null 2>/dev/null &';
 				system(cmd);
 				return { ok: true, message: key ? '已触发该任务立即同步，请稍后查看状态与日志' : '已触发全部任务立即同步，请稍后查看状态与日志' };
+			}
+
+			if (action == 'saveSources') {
+				let sources = parse_sources(data.sources || '');
+				if (!sources)
+					return { ok: false, error: '检测源无效：每行需为 stun://、http:// 或 https:// 地址' };
+				let oldSources = (type(cfg.DDNSConfigure.TelecomSources) == 'array' && length(cfg.DDNSConfigure.TelecomSources))
+					? cfg.DDNSConfigure.TelecomSources : DEFAULT_SOURCES;
+				cfg.DDNSConfigure.TelecomSources = sources;
+				let updated = 0;
+				for (let i = 0; i < length(cfg.DDNSTaskList); i++) {
+					let t = cfg.DDNSTaskList[i];
+					if (t.GetType != 'telecom')
+						continue;
+					if (same_source_set(t.URL, oldSources)) {
+						t.URL = sources;
+						updated++;
+					}
+				}
+				let err = save_config(cfg);
+				if (err)
+					return { ok: false, error: err };
+				return { ok: true, message: '公网多源检测源已独立保存并生效' + (updated ? '（已同步 ' + updated + ' 条任务）' : '') };
+			}
+
+			if (action == 'savePrefixes') {
+				let rawPrefixes = (type(data.prefixes) == 'string') ? trim(data.prefixes) : '';
+				if (rawPrefixes != '') {
+					let tokens = split(rawPrefixes, /[,\s;]+/);
+					let validCount = 0;
+					for (let i = 0; i < length(tokens); i++) {
+						let tk = trim(tokens[i]);
+						if (tk == '')
+							continue;
+						if (match(tk, /^\d{1,3}(\.\d{1,3})*$/))
+							validCount++;
+						else
+							return { ok: false, error: '允许的 IP 前两段格式无效：请输入 1 或 1.82 这类 1~2 段数字' };
+					}
+					if (!validCount)
+						return { ok: false, error: '允许的 IP 前两段格式无效：请输入 1 或 1.82 这类 1~2 段数字' };
+				}
+				let prefixes = normalize_prefixes(rawPrefixes);
+				let guard = (data.guard === true || data.guard === false) ? data.guard : true;
+				cfg.DDNSConfigure.TelecomGuard = guard;
+				cfg.DDNSConfigure.TelecomPrefixes = prefixes;
+				let err = save_config(cfg);
+				if (err)
+					return { ok: false, error: err };
+				let shown = '';
+				for (let i = 0; i < length(prefixes); i++)
+					shown += (i ? ', ' : '') + prefixes[i];
+				return { ok: true, prefixes: prefixes, message: '允许的 IP 前两段已保存：' + shown + '（已热重载生效）' };
+			}
+
+			if (action == 'reload') {
+				let err = reload_service();
+				if (err)
+					return { ok: false, error: err };
+				return { ok: true, message: '配置已热重载' };
 			}
 
 			if (!payload || !action)
@@ -356,6 +550,18 @@ const methods = {
 				let res = normalize_task(data.task, data.key);
 				if (res.error)
 					return { ok: false, error: res.error };
+
+				if (!data.key) {
+					for (let i = 0; i < length(cfg.DDNSTaskList); i++) {
+						if (cfg.DDNSTaskList[i].TaskKey == res.task.TaskKey) {
+							res.task.TaskKey = new_task_key();
+							break;
+						}
+					}
+				}
+
+				if (res.task.GetType == 'telecom' && (!res.task.URL || !length(res.task.URL)))
+					res.task.URL = cfg.DDNSConfigure.TelecomSources;
 
 				if (!cfg.DDNSConfigure)
 					cfg.DDNSConfigure = default_config().DDNSConfigure;
@@ -401,7 +607,7 @@ const methods = {
 			if (err)
 				return { ok: false, error: err };
 
-			return { ok: true, message: '保存成功，DDNS 服务正在重启' };
+			return { ok: true, message: '保存成功，配置已热重载并生效' };
 		}
 	}
 };

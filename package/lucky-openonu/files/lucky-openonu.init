@@ -1,34 +1,82 @@
 #!/bin/sh /etc/rc.common
+#
+# procd 服务脚本：lucky-openonu（OpenONU PT1570 H10 CU）
+# - 开机自动启动（postinst enable + START=95）
+# - 异常退出自动重启（respawn 3600 5 5）
+# - 支持 stop / start / restart / reload（SIGHUP 热重载统一配置）
+# - 配置文件不存在或损坏时自动备份并重建默认配置
+# - 日志经 stdout/stderr 进入系统 logread，同时写入 /var/log/lucky-openonu.log
+# - 进程内 flock 锁防止重复实例与并发同步
+# - 升级时 prerm 先停止旧程序，postinst 再启用并启动新程序
 
 START=95
 STOP=10
 USE_PROCD=1
 
 PROG=/usr/bin/lucky-openonu
-CONF=/etc/lucky-openonu/config.json
+CONF_DIR=/etc/lucky-openonu
+CONF="$CONF_DIR/config.json"
+STATE_DIR=/var/run/lucky-openonu
+PID_FILE="$STATE_DIR/lucky-openonu.pid"
 
-start_service() {
-    [ -x "$PROG" ] || return 1
-    [ -f "$CONF" ] || {
-        mkdir -p /etc/lucky-openonu
-        cat > "$CONF" <<'JSON'
+write_default_config() {
+    [ -d "$CONF_DIR" ] || mkdir -p "$CONF_DIR"
+    cat > "$CONF" <<'JSON'
 {
   "DDNSConfigure": {
     "Enable": true,
     "HttpClientSecureVerify": true,
     "FirstCheckDelay": 20,
-    "Intervals": 300
+    "Intervals": 300,
+    "TelecomGuard": true,
+    "TelecomPrefixes": ["1"]
   },
   "DDNSTaskList": []
 }
 JSON
-        chmod 600 "$CONF"
-    }
+    chmod 600 "$CONF"
+}
+
+ensure_config() {
+    [ -d "$CONF_DIR" ] || mkdir -p "$CONF_DIR"
+    [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR"
+
+    if [ ! -f "$CONF" ]; then
+        write_default_config
+        logger -t lucky-openonu "配置文件不存在，已生成默认配置 $CONF"
+        return 0
+    fi
+
+    if [ -x "$PROG" ] && ! "$PROG" -validate-config "$CONF" >/dev/null 2>&1; then
+        cp -f "$CONF" "$CONF.broken.$(date +%s)" 2>/dev/null
+        write_default_config
+        logger -t lucky-openonu "配置文件校验失败，已备份并重建默认配置"
+    fi
+}
+
+start_service() {
+    [ -x "$PROG" ] || return 1
+    ensure_config
 
     procd_open_instance
     procd_set_param command "$PROG" -c "$CONF"
-    procd_set_param respawn 3600 5 5
+    procd_set_param respawn ${respawn_threshold:-3600} ${respawn_timeout:-5} ${respawn_retry:-5}
+    procd_set_param reload_signal HUP
+    procd_set_param term_timeout 10
+    procd_set_param limits core="0 0" nofile="1024 1024"
+    procd_set_param pidfile "$PID_FILE"
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance
+}
+
+reload_service() {
+    ensure_config
+    procd_send_signal lucky-openonu '*' HUP 2>/dev/null || {
+        /etc/init.d/lucky-openonu restart
+    }
+}
+
+stop_service() {
+    :
 }

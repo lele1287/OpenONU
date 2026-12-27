@@ -2,14 +2,14 @@ include $(TOPDIR)/rules.mk
 
 # 版本规则：从 1.0 起，后续每次功能修改版本号 +0.1（1.1、1.2...）
 PKG_NAME:=lucky-openonu
-PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_VERSION:=1.3
+PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=file://$(TOPDIR)/package/lucky-openonu
 PKG_SOURCE_SUBDIR:=$(PKG_NAME)-$(PKG_VERSION)
-PKG_HASH:=a1d8ebf38a5a81558985348b4a8e9ad86dca2a253cd6df4035090d58240dd59a
+PKG_HASH:=290a8f6a7d639d450cd49666b980839b5905404af78fda8506e765ad939ad8de
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_SOURCE_SUBDIR)
 PKG_BUILD_DEPENDS:=golang/host
 
@@ -43,13 +43,19 @@ endef
 
 define Package/lucky-openonu/postinst
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/lucky-openonu enable
+if [ -z "$${IPKG_INSTROOT}" ]; then
+    /etc/init.d/lucky-openonu enable
+    /etc/init.d/lucky-openonu restart
+fi
 exit 0
 endef
 
 define Package/lucky-openonu/prerm
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || { /etc/init.d/lucky-openonu stop; /etc/init.d/lucky-openonu disable; }
+if [ -z "$${IPKG_INSTROOT}" ]; then
+    /etc/init.d/lucky-openonu stop
+    /etc/init.d/lucky-openonu disable
+fi
 exit 0
 endef
 

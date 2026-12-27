@@ -3,7 +3,20 @@
     "Enable": true,
     "HttpClientSecureVerify": true,
     "FirstCheckDelay": 20,
-    "Intervals": 300
+    "Intervals": 300,
+    "TelecomGuard": true,
+    "TelecomPrefixes": ["1"],
+    "TelecomSources": [
+      "stun://stun.miwifi.com",
+      "stun://stun.chat.bilibili.com",
+      "https://ddns.oray.com/checkip",
+      "http://v4.66666.host:66/ip",
+      "https://myip.ipip.net",
+      "http://v4.666666.host:66/ip",
+      "https://ip.3322.net",
+      "https://4.ipw.cn",
+      "https://v4.yinghualuo.cn/bejson"
+    ]
   },
   "DDNSTaskList": [
     {
