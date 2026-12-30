@@ -54,9 +54,35 @@ ensure_config() {
     fi
 }
 
+MANUAL_FLAG="$CONF_DIR/service.enabled"
+
+service_enabled() {
+    [ -f "$MANUAL_FLAG" ] && [ "$(cat "$MANUAL_FLAG" 2>/dev/null)" = "0" ] && return 1
+    return 0
+}
+
+active_ddns_tasks() {
+    [ -f "$CONF" ] || return 1
+    local gen count
+    gen="$(jsonfilter -i "$CONF" -e '@.DDNSConfigure.Enable' 2>/dev/null)"
+    [ "$gen" = "true" ] || return 1
+    count="$(jsonfilter -i "$CONF" -e '@.DDNSTaskList[*].Enable' 2>/dev/null | grep -c '^true$')"
+    [ "${count:-0}" -gt 0 ] || return 1
+    return 0
+}
+
 start_service() {
     [ -x "$PROG" ] || return 1
     ensure_config
+
+    if ! service_enabled; then
+        logger -t lucky-openonu "服务开关已关闭，跳过启动；可在 LuCI 页面点击「启动服务」"
+        return 0
+    fi
+    if ! active_ddns_tasks; then
+        logger -t lucky-openonu "没有启用的 DDNS 任务，lucky-openonu 不启动"
+        return 0
+    fi
 
     procd_open_instance
     procd_set_param command "$PROG" -c "$CONF"
@@ -72,6 +98,11 @@ start_service() {
 
 reload_service() {
     ensure_config
+    if ! service_enabled || ! active_ddns_tasks; then
+        logger -t lucky-openonu "服务开关关闭或无启用的 DDNS 任务，停止 lucky-openonu"
+        /etc/init.d/lucky-openonu stop >/dev/null 2>&1
+        return 0
+    fi
     procd_send_signal lucky-openonu '*' HUP 2>/dev/null || {
         /etc/init.d/lucky-openonu restart
     }

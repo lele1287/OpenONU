@@ -18,6 +18,39 @@ const TELECOM_FILE = '/tmp/lucky-openonu-telecom.txt';
 const TELECOM_PREVIEW_FILE = '/tmp/lucky-openonu-telecom-preview.json';
 const VALIDATE_FILE = '/tmp/lucky-openonu-validate.json';
 
+const FLAG = '/etc/lucky-openonu/service.enabled';
+let LAST_SVC_NOTE = '';
+
+function manual_enabled() {
+	let s = readfile(FLAG);
+	return !(s && trim(s) == '0');
+}
+
+function active_task_count(cfg) {
+	if (!cfg.DDNSConfigure || cfg.DDNSConfigure.Enable !== true)
+		return 0;
+	let list = cfg.DDNSTaskList || [], n = 0;
+	for (let i = 0; i < length(list); i++)
+		if (list[i].Enable === true)
+			n++;
+	return n;
+}
+
+function apply_service(cfg) {
+	let n = active_task_count(cfg), enabled = manual_enabled();
+	let running = (system(INIT + ' status >/dev/null 2>&1') == 0);
+	if (!enabled || n == 0) {
+		if (running)
+			system(INIT + ' stop >/dev/null 2>&1');
+		return !enabled ? '服务已手动停止' : '无启用的 DDNS 任务，程序已停止';
+	}
+	if (!running)
+		system(INIT + ' start >/dev/null 2>&1');
+	else
+		system(INIT + ' reload >/dev/null 2>&1');
+	return '';
+}
+
 const DEFAULT_SOURCES = [
 	'stun://stun.miwifi.com',
 	'stun://stun.chat.bilibili.com',
@@ -248,12 +281,8 @@ function validate_config(cfg) {
 }
 
 function reload_service() {
-	// 优先走 SIGHUP 热重载：无需重启进程，配置即时生效且保留运行状态
-	if (system(INIT + ' reload >/dev/null 2>&1') == 0)
-		return null;
-	if (system(INIT + ' restart >/dev/null 2>&1') == 0)
-		return null;
-	return '配置已保存，但重载服务失败，请手动重启服务';
+	LAST_SVC_NOTE = apply_service(read_config());
+	return null;
 }
 
 function save_config(cfg) {
@@ -387,8 +416,11 @@ const methods = {
 					config: cfg,
 					state: read_json_file(STATE),
 					interfaces: get_interfaces(),
-					running: (system(INIT + ' status >/dev/null 2>&1') == 0)
-				};
+					running: (system(INIT + ' status >/dev/null 2>&1') == 0),
+				manual_enabled: manual_enabled(),
+				active_tasks: active_task_count(cfg),
+				service_note: LAST_SVC_NOTE
+			};
 			}
 
 			if (action == 'logs')
@@ -515,11 +547,25 @@ const methods = {
 				return { ok: true, prefixes: prefixes, message: '允许的 IP 前两段已保存：' + shown + '（已热重载生效）' };
 			}
 
+			if (action == 'start') {
+				mkdir('/etc/lucky-openonu');
+				writefile(FLAG, "1\n");
+				if (active_task_count(cfg) == 0)
+					return { ok: true, message: '已打开服务开关，但当前没有启用的 DDNS 任务，程序保持停止；添加并启用任务后会自动运行' };
+				let rc = system(INIT + ' start >/dev/null 2>&1');
+				return rc == 0 ? { ok: true, message: '服务已启动' } : { ok: false, error: '启动服务失败' };
+			}
+
+			if (action == 'stop') {
+				mkdir('/etc/lucky-openonu');
+				writefile(FLAG, "0\n");
+				system(INIT + ' stop >/dev/null 2>&1');
+				return { ok: true, message: '服务已停止（已关闭自动启动，可在 LuCI 再次开启）' };
+			}
+
 			if (action == 'reload') {
-				let err = reload_service();
-				if (err)
-					return { ok: false, error: err };
-				return { ok: true, message: '配置已热重载' };
+				let note = apply_service(cfg);
+				return { ok: true, message: note || '配置已热重载' };
 			}
 
 			if (!payload || !action)
@@ -607,7 +653,10 @@ const methods = {
 			if (err)
 				return { ok: false, error: err };
 
-			return { ok: true, message: '保存成功，配置已热重载并生效' };
+			let msg = '保存成功，配置已热重载并生效';
+			if (manual_enabled() && active_task_count(cfg) == 0)
+				msg += '；无启用的 DDNS 任务，程序已停止';
+			return { ok: true, message: msg };
 		}
 	}
 };

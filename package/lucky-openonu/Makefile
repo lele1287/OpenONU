@@ -2,13 +2,13 @@ include $(TOPDIR)/rules.mk
 
 # 版本规则：从 1.0 起，后续每次功能修改版本号 +0.1（1.1、1.2...）
 PKG_NAME:=lucky-openonu
-PKG_VERSION:=1.3
+PKG_VERSION:=1.4
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+PKG_SOURCE:=lucky-openonu-1.3.tar.gz
 PKG_SOURCE_URL:=file://$(TOPDIR)/package/lucky-openonu
-PKG_SOURCE_SUBDIR:=$(PKG_NAME)-$(PKG_VERSION)
+PKG_SOURCE_SUBDIR:=lucky-openonu-1.3
 PKG_HASH:=290a8f6a7d639d450cd49666b980839b5905404af78fda8506e765ad939ad8de
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_SOURCE_SUBDIR)
 PKG_BUILD_DEPENDS:=golang/host
@@ -26,7 +26,7 @@ define Package/lucky-openonu
   SUBMENU:=IP Addresses and Names
   TITLE:=Lucky DDNS only (headless) for OpenONU
   URL:=https://github.com/gdy666/lucky
-  DEPENDS:=$(GO_ARCH_DEPENDS)
+  DEPENDS:=$(GO_ARCH_DEPENDS) +jsonfilter
 endef
 
 define Package/lucky-openonu/description

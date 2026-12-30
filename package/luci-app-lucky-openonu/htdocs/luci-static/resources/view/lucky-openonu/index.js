@@ -115,8 +115,9 @@ const LUCKY_MARKUP = `
  <div class="ld-card" id="task-card">
   <div class="ld-sec">
    <div class="ld-toolbar">
-    <div><strong>DDNS 任务</strong> <span class="ld-service off" id="service-state"></span></div>
+    <div><strong>DDNS 任务</strong> <span class="ld-service off" id="service-state"></span> <span class="ld-muted" id="service-hint"></span></div>
     <div class="ld-ops">
+     <button class="ld-btn sm primary" id="service-toggle">启动服务</button>
      <button class="ld-btn sm" id="sync-all">立即同步全部</button>
      <button class="ld-btn sm" id="refresh">刷新状态</button>
      <button class="ld-btn sm" id="reload">重载配置</button>
@@ -203,6 +204,8 @@ return view.extend({
 				tasks = d.config.DDNSTaskList || [];
 				state = d.state || {};
 				state.running = !!d.running;
+				state.manual_enabled = d.manual_enabled !== false;
+				state.active_tasks = d.active_tasks || 0;
 				interfaces = d.interfaces || { ipv4: [], ipv6: [] };
 				render();
 				loadLogs();
@@ -229,6 +232,16 @@ return view.extend({
 			svc.innerHTML = '<span class="ld-service-dot"></span>' +
 				(state.running ? '服务运行中' : '服务已停止') +
 				(state.version ? ' · v' + state.version.replace('-openonu', '') : '');
+			const hint = $('service-hint');
+			if (state.running)
+				hint.textContent = '';
+			else if (state.manual_enabled === false)
+				hint.textContent = '· 已手动停止';
+			else
+				hint.textContent = '· 无启用的 DDNS 任务，程序已自动停止';
+			const toggle = $('service-toggle');
+			toggle.textContent = state.running ? '停止服务' : '启动服务';
+			toggle.className = state.running ? 'ld-btn sm danger' : 'ld-btn sm primary';
 			if (!tasks.length) {
 				b.innerHTML = '<div class="ld-sec ld-muted">暂无任务，请点击“新增 DDNS 任务”。</div>';
 				return;
@@ -546,6 +559,12 @@ return view.extend({
 		$('quick-ipv6').onclick = () => newTask('IPv6');
 		$('cancel').onclick = close;
 		$('refresh').onclick = () => load();
+		$('service-toggle').onclick = () => post({ action: state.running ? 'stop' : 'start' }).then((d) => {
+			if (!d || !d.ok)
+				throw Error(d ? d.error : '无响应');
+			note(d.message);
+			return load();
+		}).catch((e) => note('服务操作失败：' + e.message, true));
 		$('reload').onclick = () => post({ action: 'reload' }).then((d) => {
 			if (!d || !d.ok)
 				throw Error(d ? d.error : '无响应');
